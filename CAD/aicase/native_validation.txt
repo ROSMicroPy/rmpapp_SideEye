@@ -1,0 +1,91 @@
+Version: 34.4.1
+PART back; reopened from disk; rebuild=True
+Solid body check: 0
+External reference count: 0
+Dependency entries: 0
+Feature: Comments [CommentsFolder]
+Feature: Favorites [FavoriteFolder]
+Feature: History [HistoryFolder]
+Feature: Selection Sets [SelectionSetFolder]
+Feature: Sensors [SensorFolder]
+Feature: Design Binder [DocsFolder]
+Feature: Annotations [DetailCabinet]
+Feature: Surface Bodies [SurfaceBodyFolder]
+Feature: Solid Bodies [SolidBodyFolder]
+Feature: Lights and Cameras [EnvFolder]
+Feature: Markups [InkMarkupFolder]
+Feature: Equations [EqnFolder]
+Feature: Material <not specified> [MaterialFolder]
+Feature: Front Plane [RefPlane]
+Feature: Top Plane [RefPlane]
+Feature: Right Plane [RefPlane]
+Feature: Origin [OriginProfileFeature]
+Feature: Cover plate - 2.5 mm profile [ProfileFeature]
+Feature: Cover plate - 2.5 mm [Extrusion]
+Feature: Locating lip - 1.5 mm wall profile [ProfileFeature]
+Feature: Locating lip - 1.5 mm wall [Boss]
+Feature: Lip boss clearances - R4.3 profile [ProfileFeature]
+Feature: Lip boss clearances - R4.3 [Cut]
+Feature: Screw clearance holes - diameter 2.8 profile [ProfileFeature]
+Feature: Screw clearance holes - diameter 2.8 [Cut]
+Feature: Screw counterbores - diameter 5.2 profile [ProfileFeature]
+Feature: Screw counterbores - diameter 5.2 [Cut]
+Feature: Ventilation slots - 18 x 2 profile [ProfileFeature]
+Feature: Ventilation slots - 18 x 2 [Cut]
+Extruded features: 6; absorbed sketches: 6
+back original volume mm3: 6854.17346913216
+back difference 0 mm3=0 boolean status=0
+back difference 1 mm3=0 boolean status=0
+Save status: 0, warnings: 0
+PART front; reopened from disk; rebuild=True
+Solid body check: 0
+External reference count: 0
+Dependency entries: 0
+Feature: Comments [CommentsFolder]
+Feature: Favorites [FavoriteFolder]
+Feature: History [HistoryFolder]
+Feature: Selection Sets [SelectionSetFolder]
+Feature: Sensors [SensorFolder]
+Feature: Design Binder [DocsFolder]
+Feature: Annotations [DetailCabinet]
+Feature: Surface Bodies [SurfaceBodyFolder]
+Feature: Solid Bodies [SolidBodyFolder]
+Feature: Lights and Cameras [EnvFolder]
+Feature: Markups [InkMarkupFolder]
+Feature: Equations [EqnFolder]
+Feature: Material <not specified> [MaterialFolder]
+Feature: Front Plane [RefPlane]
+Feature: Top Plane [RefPlane]
+Feature: Right Plane [RefPlane]
+Feature: Origin [OriginProfileFeature]
+Feature: Outer shell - R3 corners profile [ProfileFeature]
+Feature: Outer shell - R3 corners [Extrusion]
+Feature: Interior cavity - 2 mm walls and face profile [ProfileFeature]
+Feature: Interior cavity - 2 mm walls and face [Cut]
+Feature: Camera aperture - diameter 14 profile [ProfileFeature]
+Feature: Camera aperture - diameter 14 [Cut]
+Feature: ToF aperture - 12.7 x 5.7 profile [ProfileFeature]
+Feature: ToF aperture - 12.7 x 5.7 [Cut]
+Feature: Core board support shelves profile [ProfileFeature]
+Feature: Core board support shelves [Boss]
+Feature: Core board side retainers profile [ProfileFeature]
+Feature: Core board side retainers [Boss]
+Feature: Core board end stops profile [ProfileFeature]
+Feature: Core board end stops [Boss]
+Feature: ToF board support shelves profile [ProfileFeature]
+Feature: ToF board support shelves [Boss]
+Feature: ToF board side retainers profile [ProfileFeature]
+Feature: ToF board side retainers [Boss]
+Feature: ToF board end stops profile [ProfileFeature]
+Feature: ToF board end stops [Boss]
+Feature: Four screw bosses - diameter 8 profile [ProfileFeature]
+Feature: Four screw bosses - diameter 8 [Boss]
+Feature: Blind screw pilots - diameter 2.1 depth 10 profile [ProfileFeature]
+Feature: Blind screw pilots - diameter 2.1 depth 10 [Cut]
+Feature: USB plug access - 12 x 7 profile [ProfileFeature]
+Feature: USB plug access - 12 x 7 [Cut]
+Extruded features: 13; absorbed sketches: 13
+front original volume mm3: 19742.9386558839
+front difference 0 mm3=0 boolean status=0
+front difference 1 mm3=0 boolean status=0
+Save status: 0, warnings: 0

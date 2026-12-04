@@ -24,3 +24,9 @@
 @media(max-width:680px){.mode-settings{flex-wrap:wrap;gap:12px}.mode-settings select{flex:1}}
 
 .mode-settings{flex-wrap:wrap}
+
+/* Keep 2,268-zone maps readable; each zone remains selectable and labelled. */
+.grid.dense-grid{gap:0}
+.dense-grid .cell{border:0;border-radius:0}
+.dense-grid .cell span{display:none}
+.dense-grid .cell.selected{outline:2px solid white;outline-offset:-2px}

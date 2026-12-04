@@ -49,7 +49,7 @@ class CameraService:
                 self._error = "Camera initializing" if acquisition else "Video acquisition disabled"
             return {"acquisition_enabled": acquisition, "detection_enabled": detection}
 
-    def publish(self, jpeg, objects, width, height, timestamp_ms, generation=None):
+    def publish(self, jpeg, objects, width, height, timestamp_ms, generation=None, timings=None):
         jpeg = bytes(jpeg)
         encoded = base64.b64encode(jpeg).decode('ascii')
         with self._lock:
@@ -60,13 +60,16 @@ class CameraService:
                 "sequence": self._sequence, "timestamp_ms": timestamp_ms,
                 "width": width, "height": height, "objects": objects,
                 "detection_enabled": self._detection,
-                "detector": "circle-candidates" if self._detection else "disabled", "image_mime": "image/jpeg",
+                "timings_ms": timings or {},
+                "detector": "hsv-color-candidates" if self._detection else "disabled", "image_mime": "image/jpeg",
                 "image_base64": encoded,
                 "geometry": {"camera_hfov_deg": self.config.CAMERA_HFOV_DEG,
                              "camera_vfov_deg": self.config.CAMERA_VFOV_DEG,
                              "tof_hfov_deg": self.config.TOF_HFOV_DEG,
                              "tof_vfov_deg": self.config.TOF_VFOV_DEG,
                              "sensor_offset_x_mm": self.config.SENSOR_OFFSET_X_MM,
+                             "sensor_offset_y_mm": getattr(self.config, "SENSOR_OFFSET_Y_MM", 0.0),
+                             "overlay_shift_y": getattr(self.config, "CAMERA_OVERLAY_SHIFT_Y", 0.0),
                              "alignment": "nominal-parallel-axes"},
             }, jpeg)
             self._error = None
@@ -109,35 +112,57 @@ class CameraService:
                 # Warm up without an unbounded blocking skip_frames call.
                 warmup = 20
                 last_frame = time.monotonic()
+                capture_started = None
                 while not self._stop.is_set():
                     with self._lock:
                         acquisition, detection, generation = self._acquisition, self._detection, self._generation
                     if not acquisition:
                         break
                     started = time.monotonic()
+                    # Include polling waits until read returns the ISP-processed RGB frame.
+                    # This is application-observed acquisition latency, not isolated ISP time.
+                    if capture_started is None:
+                        capture_started = started
                     frame = cam.read(block=False)
                     if frame is None:
                         if time.monotonic() - last_frame > 5:
                             raise OSError('Camera stopped delivering frames')
                         self._stop.wait(0.005)
                         continue
-                    last_frame = time.monotonic()
+                    captured = time.monotonic()
+                    capture_ms = round((captured - capture_started) * 1000, 2)
+                    capture_started = None
+                    last_frame = captured
                     if warmup:
                         warmup -= 1
                         continue
-                    timestamp = int(time.monotonic() * 1000)
+                    timestamp = int(captured * 1000)
+                    detection_started = time.monotonic()
                     circles = detector.detect_marbles(frame) if detection else []
+                    detected = time.monotonic()
+                    detection_ms = round((detected - detection_started) * 1000, 2) if detection else None
                     objects = []
                     for index, circle in enumerate(circles):
                         x, y, w, h = detector.bounding_box(circle, frame.width(), frame.height())
-                        objects.append({"id": index, "label": "marble candidate",
+                        objects.append({"id": index, "label": ((getattr(circle, "color", None) + " marble candidate")
+                                                  if getattr(circle, "color", None) else "marble candidate"),
+                                        "color": getattr(circle, "color", None),
                                         "bbox": {"x": x, "y": y, "width": w, "height": h},
                                         "center": {"x": circle.x(), "y": circle.y()},
                                         "radius_px": circle.r(), "magnitude": circle.magnitude()})
                         frame.draw_rect(x, y, w, h, image.COLOR_GREEN, thickness=2)
                         frame.draw_string(x, y, str(index + 1), image.COLOR_GREEN)
+                    annotated = time.monotonic()
                     jpeg = frame.to_jpeg(quality=self.config.CAMERA_JPEG_QUALITY).to_bytes()
-                    self.publish(jpeg, objects, frame.width(), frame.height(), timestamp, generation)
+                    self.publish(jpeg, objects, frame.width(), frame.height(), timestamp, generation,
+                                 {"capture": capture_ms,
+                                  "detection": detection_ms,
+                                  "annotation": round((annotated-detected)*1000, 2),
+                                  "jpeg": round((time.monotonic()-annotated)*1000, 2)})
+                    message = "Camera acquisition + ISP: {:.2f} ms".format(capture_ms)
+                    if detection:
+                        message += " | Detection / inference: {:.2f} ms".format(detection_ms)
+                    print(message)
                     self._stop.wait(max(0, 1 / self.config.CAMERA_PUBLISH_HZ - (time.monotonic() - started)))
             except Exception as exc:
                 failed = True

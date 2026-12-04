@@ -22,10 +22,11 @@ export function useFrames(baseUrl, endpoint, validate, source) {
       const timeout = setTimeout(() => controller.abort(), 4000);
       let delay = 100;
       try {
+        const requestStarted = performance.now();
         const response = await fetch(`${baseUrl}${endpoint}`, { signal: controller.signal, cache: 'no-store' });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-        const frame = validate(data);
+        const frame = { ...validate(data), request_ms: Math.round(performance.now() - requestStarted) };
         const now = performance.now();
         if (frame.sequence !== lastSequence) {
           lastSequence = frame.sequence;

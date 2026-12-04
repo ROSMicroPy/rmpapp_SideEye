@@ -1,0 +1,6 @@
+STMicroelectronics VL53L9 transform 1.5.0, reference algorithms 2.6.1.
+Source redistribution: https://github.com/RemiFM/USB-LiDAR-VL53L9
+Pinned commit: 39a2dd4e7c7c7ae66775648af1e4133274bc5a8b
+Vendor files copied unchanged; retain component LICENSE.txt (SLA0111).
+Bridge adapted from application/wasm/l9_bridge.c; upstream MIT license retained.
+For use with ST optical sensors only, per vendor license.

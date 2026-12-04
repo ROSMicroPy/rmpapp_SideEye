@@ -1,5 +1,7 @@
 """REST protocol and cached frames; also importable on CPython for tests."""
 import json
+import os
+import math
 import time
 import asyncio
 
@@ -20,58 +22,175 @@ class State:
         self.last_frame_ms = None
         self.sequence = 0
         self.error = "Sensor initializing"
+        self.range_settings = {"minRangeValidDistance": getattr(config, "minRangeValidDistance", 0),
+                               "maxRangeValidDistance": getattr(config, "maxRangeValidDistance", 0)}
+        self.settings_path = getattr(config, "TOF_SETTINGS_PATH", None)
+        if self.settings_path:
+            self.settings_path = os.path.expanduser(self.settings_path)
+            try:
+                with open(self.settings_path) as source:
+                    self.range_settings = self.validated_ranges(json.load(source))
+            except FileNotFoundError:
+                pass
         self.orientation = {"rotation": 0, "flip_h": False, "flip_v": False}
         self.configure_tof({"rotation": getattr(config, "TOF_ROTATION", 0),
                             "flip_h": getattr(config, "TOF_FLIP_H", False),
                             "flip_v": getattr(config, "TOF_FLIP_V", False)})
 
+    def validated_ranges(self, values):
+        keys = ("minRangeValidDistance", "maxRangeValidDistance")
+        if not isinstance(values, dict) or set(values) != set(keys) or any(
+                type(values[k]) is not int or values[k] < 0 for k in keys):
+            raise ValueError("Range distances must be nonnegative integer millimeters")
+        low, high = (values[k] for k in keys)
+        if low and high and low >= high:
+            raise ValueError("Minimum distance must be less than maximum distance")
+        return values.copy()
+
+    def tof_settings(self):
+        return dict(self.orientation, **self.range_settings)
+
     def configure_tof(self, values):
-        if not isinstance(values, dict) or not values or any(
-            key not in self.orientation or
-            (type(value) is not int or value not in (0, 90, 180, 270) if key == "rotation"
-             else type(value) is not bool)
-            for key, value in values.items()
-        ):
-            raise ValueError("Use rotation 0/90/180/270 and boolean flip_h/flip_v")
-        self.orientation = dict(self.orientation, **values)
-        return self.orientation.copy()
+        if not isinstance(values, dict) or not values:
+            raise ValueError("Provide ToF settings")
+        orientation = self.orientation.copy()
+        ranges = self.range_settings.copy()
+        for key, value in values.items():
+            if key in ranges:
+                ranges[key] = value
+            elif (key == "rotation" and type(value) is int and value in (0, 90, 180, 270)) or (
+                    key in ("flip_h", "flip_v") and type(value) is bool):
+                orientation[key] = value
+            else:
+                raise ValueError("Unknown or invalid ToF setting: " + key)
+        ranges = self.validated_ranges(ranges)
+        if ranges != self.range_settings and self.settings_path:
+            # Commit to disk before reporting success or changing live settings.
+            temporary = self.settings_path + ".tmp"
+            with open(temporary, "w") as output:
+                json.dump(ranges, output)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, self.settings_path)
+        self.orientation, self.range_settings = orientation, ranges
+        return self.tof_settings()
+
+    def sensor_model(self):
+        return getattr(self.config, "SENSOR_MODEL", "VL53L7CX")
+
+    def native_shape(self):
+        if self.sensor_model() == "VL53L9CX":
+            return {2: (42, 54), 4: (20, 24), 6: (14, 18),
+                    8: (10, 12), 12: (6, 8), 24: (4, 4)}[self.config.VL53L9_BINNING]
+        side = 8 if self.config.RESOLUTION == 64 else 4
+        return side, side
+
+    def oriented_shape(self):
+        rows, cols = self.native_shape()
+        return (cols, rows) if self.orientation["rotation"] in (90, 270) else (rows, cols)
 
     def oriented_frame(self):
         frame = self.frame.copy()
-        n = frame["rows"]
-        ids = []
-        for y in range(n):
-            row_ids = []
-            for x in range(n):
-                row = n - 1 - y if self.orientation["flip_v"] else y
-                col = n - 1 - x if self.orientation["flip_h"] else x
-                for _ in range(self.orientation["rotation"] // 90):
-                    row, col = n - 1 - col, row
-                row_ids.append(row * n + col)
-            ids.append(row_ids)
-        for key in ("distance_mm", "target_status", "targets_detected"):
-            frame[key] = [[self.frame[key][i // n][i % n] for i in row] for row in ids]
+        rows, cols = frame["rows"], frame["cols"]
+        ids = [[y * cols + x for x in range(cols)] for y in range(rows)]
+        for _ in range(self.orientation["rotation"] // 90):
+            ids = [list(row) for row in zip(*ids[::-1])]
+        if self.orientation["flip_h"]:
+            ids = [row[::-1] for row in ids]
+        if self.orientation["flip_v"]:
+            ids = ids[::-1]
+        for key in ("distance_mm", "target_status", "targets_detected", "ranging_step",
+                    "raw_distance_mm", "confidence", "filter_status", "reflectance",
+                    "factory_distance_mm", "correction_applied"):
+            if key in frame:
+                frame[key] = [[self.frame[key][i // cols][i % cols] for i in row] for row in ids]
+        frame["native_rows"], frame["native_cols"] = rows, cols
+        frame["rows"], frame["cols"] = len(ids), len(ids[0])
         frame["zone_ids"] = ids
         frame["orientation"] = self.orientation.copy()
+        frame.update(self.range_settings)
+        low = self.range_settings["minRangeValidDistance"]
+        high = self.range_settings["maxRangeValidDistance"]
+        frame["distance_mm"] = [[
+            None if value is None else -1 if low and value < low else
+            -2 if high and value > high else value for value in row
+        ] for row in frame["distance_mm"]]
         return frame
 
     def publish(self, result, now=None):
-        distances, statuses, targets = result
-        n = self.config.RESOLUTION
-        if any(len(values) != n for values in result):
-            raise ValueError("Unexpected sensor frame size")
+        rows, cols = self.native_shape()
+        n = rows * cols
         now = ticks_ms() if now is None else now
-        side = 8 if n == 64 else 4
-        # Status 5 is valid; 9 is valid with a large pulse. Preserve all statuses.
-        values = [d if t > 0 and s in (5, 9) and d >= 0 else None
-                  for d, s, t in zip(distances, statuses, targets)]
+        metadata = {}
+        if self.sensor_model() == "VL53L9CX":
+            if (not isinstance(result, dict) or result.get("sensor") != "VL53L9CX" or
+                    (result.get("rows"), result.get("cols")) != (rows, cols) or
+                    type(result.get("calibrated")) is not bool or
+                    len(result.get("distance_mm", [])) != n or
+                    len(result.get("ranging_step", [])) != n):
+                raise ValueError("Unexpected VL53L9 frame")
+            values = result["distance_mm"]
+            processed = result['calibrated']
+            if (any((v is None and not processed) or
+                    (v is not None and (type(v) is not int or not 0 <= v <= 32767)) for v in values) or
+                    any(type(v) is not int or v not in (0, 1) for v in result["ranging_step"])):
+                raise ValueError("Invalid VL53L9 radial distance")
+            # No target count/status exists without the separate ST ISP pipeline.
+            statuses, targets = [None] * n, [None] * n
+            metadata = {"calibrated": False, "distance_kind": "raw_radial",
+                        "confidence_available": False, "binning": self.config.VL53L9_BINNING,
+                        "ranging_step": [result["ranging_step"][i:i + cols] for i in range(0, n, cols)]}
+            if processed:
+                if result.get('distance_kind') != 'perpendicular' or result.get('confidence_available') is not True:
+                    raise ValueError('Unexpected processed distance semantics')
+                for key in ('confidence', 'filter_status', 'reflectance', 'raw_distance_mm'):
+                    array = result.get(key)
+                    if not isinstance(array, list) or len(array) != n:
+                        raise ValueError('Missing processed map: ' + key)
+                    for value in array:
+                        if key in ('filter_status', 'raw_distance_mm'):
+                            if type(value) is not int or value < 0 or (key == 'raw_distance_mm' and value > 32767):
+                                raise ValueError('Invalid processed map: ' + key)
+                        elif value is not None and (type(value) not in (int, float) or not math.isfinite(value)):
+                            raise ValueError('Invalid processed map: ' + key)
+                    metadata[key] = [array[i:i + cols] for i in range(0, n, cols)]
+                if any(v is not None and (result['filter_status'][i] != 0 or result['confidence'][i] is None)
+                       for i, v in enumerate(values)):
+                    raise ValueError('Invalid filtered distance')
+                if 'temporal_filter_enabled' in result:
+                    if type(result['temporal_filter_enabled']) is not bool:
+                        raise ValueError('Invalid temporal filter setting')
+                    metadata['temporal_filter_enabled'] = result['temporal_filter_enabled']
+                if 'distance_correction' in result:
+                    factory, applied = result.get('factory_distance_mm'), result.get('correction_applied')
+                    if (not isinstance(factory, list) or len(factory) != n or
+                            not isinstance(applied, list) or len(applied) != n):
+                        raise ValueError('Missing correction maps')
+                    for old, new, used in zip(factory, values, applied):
+                        if (type(used) is not bool or
+                                (old is not None and (type(old) is not int or not 0 <= old <= 32767)) or
+                                (old is None) != (new is None) or (used and old is None) or
+                                (not used and old != new)):
+                            raise ValueError('Invalid correction maps')
+                    for key in ('factory_distance_mm', 'correction_applied'):
+                        metadata[key] = [result[key][i:i+cols] for i in range(0, n, cols)]
+                    metadata['distance_correction'] = result['distance_correction']
+                metadata.update(calibrated=True, distance_kind='perpendicular', confidence_available=True,
+                                processing=result.get('processing'), calibration_sha256=result.get('calibration_sha256'))
+        else:
+            distances, statuses, targets = result
+            if any(len(values) != n for values in result):
+                raise ValueError("Unexpected sensor frame size")
+            values = [d if t > 0 and s in (5, 9) and d >= 0 else None
+                      for d, s, t in zip(distances, statuses, targets)]
         self.sequence += 1
         self.frame = {
-            "sensor": "VL53L7CX", "sequence": self.sequence,
-            "timestamp_ms": now, "rows": side, "cols": side, "units": "mm",
-            "distance_mm": [values[i:i + side] for i in range(0, n, side)],
-            "target_status": [statuses[i:i + side] for i in range(0, n, side)],
-            "targets_detected": [targets[i:i + side] for i in range(0, n, side)],
+            "sensor": self.sensor_model(), "sequence": self.sequence,
+            "timestamp_ms": now, "rows": rows, "cols": cols, "units": "mm",
+            "distance_mm": [values[i:i + cols] for i in range(0, n, cols)],
+            "target_status": [statuses[i:i + cols] for i in range(0, n, cols)],
+            "targets_detected": [targets[i:i + cols] for i in range(0, n, cols)],
+            **metadata,
         }
         self.last_frame_ms = now
         self.error = None
@@ -82,9 +201,11 @@ class State:
         path = path.split("?", 1)[0]
         if path == "/api/tof/settings" and method in ("GET", "POST"):
             try:
-                return 200, self.orientation.copy() if method == "GET" else self.configure_tof(payload)
+                return 200, self.tof_settings() if method == "GET" else self.configure_tof(payload)
             except ValueError as exc:
                 return 400, {"error": str(exc)}
+            except OSError as exc:
+                return 500, {"error": "Could not persist ToF settings: " + str(exc)}
         if path == "/api/camera/settings" and method in ("GET", "POST"):
             if self.camera is None:
                 return 503, {"error": "Camera unavailable"}
@@ -98,22 +219,31 @@ class State:
         if path in ("/api/camera", "/api/image.jpg", "/api/detections"):
             if self.camera is None:
                 return 503, {"error": "Camera unavailable"}
-            return self.camera.response(path)
+            code, response = self.camera.response(path)
+            if code == 200 and isinstance(response, dict) and 'geometry' in response:
+                response = dict(response)
+                geometry = dict(response['geometry'])
+                if self.orientation['rotation'] in (90, 270):
+                    geometry['tof_hfov_deg'], geometry['tof_vfov_deg'] = geometry['tof_vfov_deg'], geometry['tof_hfov_deg']
+                response['geometry'] = geometry
+            return code, response
         age = None if self.last_frame_ms is None else ticks_diff(ticks_ms(), self.last_frame_ms)
         ready = self.error is None and age is not None and age <= self.config.STALE_AFTER_MS
         if path == "/api/health":
             return (200 if ready else 503), {
-                "ready": ready, "sensor": "VL53L7CX", "frame_age_ms": age,
+                "ready": ready, "sensor": self.sensor_model(), "frame_age_ms": age,
                 "error": self.error if self.error else (None if ready else "Sensor data stale"),
             }
         if path == "/api/config":
-            side = 8 if self.config.RESOLUTION == 64 else 4
-            return 200, {"sensor": "VL53L7CX", "rows": side, "cols": side,
+            rows, cols = self.oriented_shape()
+            return 200, {"sensor": self.sensor_model(), "rows": rows, "cols": cols,
                          "ranging_hz": self.config.RANGING_HZ, "units": "mm",
-                         "order": "oriented row-major", "orientation": self.orientation.copy(), "valid_statuses": [5, 9],
-                         "mounting": {"sensor_position": getattr(self.config, "SENSOR_POSITION", "right"),
+                         "order": "oriented row-major", **self.range_settings, "orientation": self.orientation.copy(), "valid_statuses": [5, 9] if self.sensor_model() == "VL53L7CX" else [],
+                         "confidence_available": self.sensor_model() == "VL53L7CX" or bool(self.frame and self.frame.get("confidence_available")),
+                         "distance_kind": (self.frame.get("distance_kind", "raw_radial") if self.frame else "raw_radial") if self.sensor_model() == "VL53L9CX" else "sensor_distance",
+                         "mounting": {"sensor_position": getattr(self.config, "SENSOR_POSITION", "left"),
                                       "viewpoint": "looking at camera lens", "populated_modules": 1,
-                                      "offset_x_mm": getattr(self.config, "SENSOR_OFFSET_X_MM", -60.0),
+                                      "offset_x_mm": getattr(self.config, "SENSOR_OFFSET_X_MM", -25.0),
                                       "alignment": "nominal-parallel-axes"}}
         if path == "/api/frame":
             if not ready:

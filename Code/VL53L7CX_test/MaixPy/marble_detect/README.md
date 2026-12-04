@@ -1,34 +1,43 @@
-# Marble detection module
+# Red, yellow and green marble detection
 
-Self-contained integration of the original `MarbleDetect/main.py` circle-based
-example. Nothing imports or reads files from the original directory; it can be
-removed later. Run the parent project's `main.py` to start camera and ToF together.
+The default detector now segments saturated red, yellow and green regions in HSV,
+then filters their external contours by area, aspect ratio, extent, circularity
+and simple polygon shape. It does not use Canny or search a range of circle radii.
+Red has two hue ranges because OpenCV hue wraps at 179/0. A small closing operation
+joins fragmented color regions; reflection holes are ignored by external contours.
 
-`detector.py` retains full-image circle search, strongest-first concentric-circle
-suppression, clipped bounding boxes, and exposure/radius/threshold settings.
-Capture is now 320×180 (16:9) to preserve the stock GC4653 sensor aspect for nominal
-field-of-view comparison. Retune radius limits and exposure on the actual scene.
-Default exposure is 1000 microseconds; set `EXPOSURE_US = None` for auto exposure.
-No model or external Python package is required.
+This change was checked against a captured device frame containing all three
+marbles: the replacement detected green, red and yellow while rejecting the small
+background detail selected by the previous detector. This is not validation over
+all lighting or scenes. Live device speed must still be measured after deployment.
 
-`service.py` owns the camera in one worker thread, warms up, detects, draws green
-numbered boxes, encodes JPEG, and atomically publishes image plus object metadata.
-The worker retries camera errors independently of ToF and closes the camera on
-exit. REST handlers only read its cache. There is no display ownership conflict:
-the React viewer displays the annotated image; the old standalone LCD loop is not
-started. Images are held in memory, not recorded to disk.
+Tune constants in `detector.py`:
 
-Each object is a **marble candidate**, not a semantic classification. Other round
-objects may trigger detections; transparent/blurred/overlapping marbles can be
-missed. `magnitude` is circle edge strength, not confidence or probability. Object
-IDs are local to a frame, not tracking IDs. Boxes and circles use full capture
-pixel coordinates with origin at the top left, before browser comparison cropping.
+- `COLOR_RANGES`: OpenCV HSV bounds (H 0–179, S/V 0–255). Minimum saturation 65;
+  low minimum brightness allows the dark, backlit green/red marbles in the sample.
+- `MIN_COLOR_AREA = 100`: rejects tiny colored noise; reduce for distant marbles.
+- Radius 3–65 pixels and relaxed shape limits accommodate blurred boundaries.
+- `EXPOSURE_US = None`: auto exposure. Strong backlighting still hurts visibility;
+  illuminate the marbles from the camera side when possible.
 
-Camera capture requests 60 FPS; publication is capped at 10 FPS by default, and
-actual processing speed depends on hardware. The bounded cache always replaces
-the previous frame. Backend and viewer reject stale snapshots after two seconds.
+This is a colored-object candidate detector, not a marble classifier. Similar
+colored round background objects can trigger it. Clear, white or other colored
+marbles are outside its configured scope. Touching same-color marbles may merge.
+No motion is required. Maximum 64 contours per color undergo shape filtering;
+maximum output is 16 candidates.
 
-Device acceptance: check empty, stationary, moving, and multiple-marble scenes;
-verify removal clears boxes; measure latency and tune exposure in working light.
-For alignment, use a known-distance target and check ToF orientation before tuning
-nominal lens FoV or baseline values in the parent `config.py`.
+Requires OpenCV and NumPy. MaixPy RGB pixels are borrowed using the documented
+[image2cv conversion](https://wiki.sipeed.com/maixpy/doc/en/vision/opencv.html);
+processing does not mutate the original frame. The service owns the camera and
+publishes each annotated JPEG together with matching metadata. Acquisition and
+raw-video controls remain supported. No frames are recorded by the application.
+
+The API identifies the algorithm as `hsv-color-candidates`, adds each object's
+`color`, and labels candidates by color. `magnitude` remains a 0–1000 shape score,
+not confidence. IDs are local to a frame. The React object heading displays the
+algorithm name so deployed versions can be checked.
+
+Timing fields show capture-call, detection, annotation and JPEG time; the viewer
+also shows HTTP+JSON time (server wait plus transfer and parsing). These are not
+sensor-to-screen latency. Device capture timing excludes exposure/buffer age;
+base64 encoding and rendering are not included. The 10 Hz publication cap remains.

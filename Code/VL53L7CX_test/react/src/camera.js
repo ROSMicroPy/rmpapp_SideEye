@@ -10,7 +10,9 @@ export function validateCamera(frame) {
       typeof frame.image_base64 !== 'string' || !frame.image_base64.length ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(frame.image_base64) ||
       !g || ![g.camera_hfov_deg, g.camera_vfov_deg, g.tof_hfov_deg, g.tof_vfov_deg].every(angle) ||
-      !Number.isFinite(g.sensor_offset_x_mm) || !Array.isArray(frame.objects) ||
+      !Number.isFinite(g.sensor_offset_x_mm) ||
+      (g.sensor_offset_y_mm !== undefined && !Number.isFinite(g.sensor_offset_y_mm)) || !Array.isArray(frame.objects) ||
+      (g.overlay_shift_y !== undefined && !Number.isFinite(g.overlay_shift_y)) ||
       !frame.objects.every(o => o && integer(o.id) && typeof o.label === 'string' &&
         o.bbox && [o.bbox.x, o.bbox.y, o.bbox.width, o.bbox.height].every(integer) &&
         o.bbox.width > 0 && o.bbox.height > 0 && o.bbox.x + o.bbox.width <= frame.width &&
@@ -27,6 +29,7 @@ export function cameraPlacement(geometry, distanceMm) {
   const width = tan(geometry.camera_hfov_deg) / tan(geometry.tof_hfov_deg);
   const height = tan(geometry.camera_vfov_deg) / tan(geometry.tof_vfov_deg);
   const shift = -geometry.sensor_offset_x_mm / (2 * distanceMm * tan(geometry.tof_hfov_deg));
+  const shiftY = -(geometry.sensor_offset_y_mm ?? 0) / (2 * distanceMm * tan(geometry.tof_vfov_deg));
   return { width: `${width * 100}%`, height: `${height * 100}%`,
-    left: `${(0.5 - width / 2 + shift) * 100}%`, top: `${(0.5 - height / 2) * 100}%` };
+    left: `${(0.5 - width / 2 + shift) * 100}%`, top: `${(0.5 - height / 2 + shiftY + (geometry.overlay_shift_y ?? 0)) * 100}%` };
 }

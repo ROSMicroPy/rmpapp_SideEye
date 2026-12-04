@@ -139,12 +139,15 @@ does not clear or invalidate ToF frames, and vice versa.
 
 The React viewer uses equally sized square panels, left for video/objects and
 right for the populated ToF module. The second module remains unpopulated; no
-readings are synthesized for it. The populated sensor is 60 mm to the right of
-the lens **when looking at the front of the camera**. In forward-looking image
-coordinates this is `SENSOR_OFFSET_X_MM = -60`.
+readings are synthesized for it. The current VL53L9 is centered 35 mm above
+the lens, with its face flush with the lens front. Configured offsets are X=0,
+Y=-35 mm in the upright camera reference (positive Y down). The confirmed ToF
+orientation is 270° clockwise with both flips enabled. Camera registration
+remains approximate.
 
-Nominal defaults are stock GC4653 lens **81° H × 51° V** and VL53L7CX **60° H ×
-60° V**. Capture uses 320×180 to retain 16:9. The viewport covers the ToF field of
+Nominal defaults are stock GC4653 lens **81° H × 51° V** and VL53L9 **55° H ×
+42° V**, with ToF axes swapped by the API for quarter-turn rotation.
+Capture uses 320×180 to retain 16:9. The viewport covers the ToF field of
 view. Camera projection uses `tan(camera_FoV/2) / tan(ToF_FoV/2)` for each axis.
 The wider camera edges are cropped and the narrower vertical coverage leaves
 empty bands. This avoids assuming that equal panel sizes alone mean equal scale.
@@ -153,7 +156,8 @@ Object metadata still describes the complete camera image.
 The comparison-distance slider sets an optical-axis depth plane D in millimeters
 (default 1000). The camera center shifts by `-offset_x / (2 D tan(ToF_HFoV/2))`
 viewport widths. Set D to the approximate marble depth. This assumes parallel
-axes, no vertical/forward baseline, centered optics and a pinhole lens. It is a
+axes, no forward baseline, centered optics and a pinhole lens. Vertical shift
+uses the same formula with offset_y and ToF_VFoV. It is a
 nominal comparison, **not calibrated sensor fusion**: lens distortion, ISP crop,
 module rotation/tilt, coarse ToF zone footprint, and objects at different depths
 prevent exact overlap. Check rotation/mirroring with a target in a known corner.
@@ -175,7 +179,7 @@ Disabling acquisition forces detection off, immediately invalidates cached frame
 and makes the camera worker close the camera after its current operation finishes.
 Frames in progress are discarded when settings change. Re-enabling acquisition
 opens/warms up the camera again with detection still off until explicitly enabled.
-Disabling only detection skips circle finding and all annotations, returns the raw
+Disabling only detection skips contour detection and all annotations, returns the raw
 JPEG with `objects: []`, `detection_enabled: false`, and `detector: "disabled"`.
 The camera thread stays available even if CAMERA_ENABLED is false at startup,
 allowing acquisition to be enabled through the API. ToF operation is unaffected.
@@ -202,3 +206,59 @@ reports `order: "oriented row-major"` and the current orientation. Clients must
 not apply the transform a second time. React uses `zone_ids` to keep native zone
 selection and the inspector consistent as orientation changes. No camera-image
 rotation is performed by these controls.
+
+
+Detection now uses OpenCV contour candidates and auto exposure by default. Deploy
+`marble_detect/detector.py` and `service.py` together with the updated viewer.
+See the detector README for dependencies and tuning. Camera timing readouts show
+capture-call, detection, JPEG, and browser HTTP+JSON costs; these are not an
+end-to-end latency measurement. The `magnitude` field is a shape score (0–1000)
+when `detector` is `contour-candidates`, not an edge-strength measurement.
+
+
+The current detector is `hsv-color-candidates`: red, yellow and green color
+segmentation with shape filtering. It replaces edge-based contour detection.
+Object labels include color and the viewer displays the detector name. See
+`MaixPy/marble_detect/README.md` for current limits and tuning. Other marble colors
+require additional HSV ranges. Existing timing and acquisition controls remain.
+
+## VL53L9CX option
+
+The application also supports VL53L9CX through the separate `vl53l9.py` driver.
+Select `SENSOR_MODEL` in `config.py`, supply the VL53L9 board's clock and voltage
+settings, and restart. See [VL53L9.md](VL53L9.md) for wiring requirements, supported
+resolutions, native library upload/build steps, data semantics, and ST source provenance.
+The current default is VL53L9CX with ST factory processing at 54×42 for marble tests,
+with temporal filtering and experimental distance correction disabled.
+Displayed distances are factory-processed perpendicular depths. The React viewer
+handles rectangular grids and distinguishes processed forward depth from explicit
+raw diagnostic mode. Upload the entire project, including `vl53l9_isp/libsideeye_l9.so`,
+using MaixVision Run Project on the original MaixCAM/MaixCAM-Pro.
+
+## Persistent distance interest range
+
+`GET /api/tof/settings` returns `minRangeValidDistance` and
+`maxRangeValidDistance` in integer millimeters alongside orientation controls.
+`POST /api/tof/settings` accepts either or both bounds, for example
+`{"minRangeValidDistance":100,"maxRangeValidDistance":300}`. Zero disables
+that bound. Enabled bounds must satisfy min < max; endpoints are inclusive.
+Negative, fractional, boolean, and reversed/equal enabled bounds return HTTP 400.
+
+Range changes are saved atomically to `/root/sideeye-tof-settings.json` on the
+MaixCAM (configurable with `TOF_SETTINGS_PATH`) and loaded on application startup,
+including after reboot. A failed save returns HTTP 500 without changing active
+settings. Orientation retains its existing in-memory behavior.
+
+`/api/frame` includes both active bounds. In its `distance_mm` grid, `-1` means
+below the minimum and `-2` means above the maximum. `null` still means no valid
+sensor reading. The compact markers preserve grid positions without transmitting
+the excluded distance in that grid. Diagnostic raw/factory distance maps remain
+unchanged. Filtering applies after calibration/correction and orientation; the
+measurement cache is untouched, so disabling a bound restores available readings.
+
+The React viewer reads settings when connecting, saves both bounds with **Save
+distance range**, excludes markers from statistics, and displays them in light
+grey. Valid readings span the full color spectrum between the bounds (200 mm is
+the midpoint for 100–300 mm). A disabled minimum uses 0 for color scaling; a
+disabled maximum uses max(3000, minimum + 3000) mm. This display fallback does
+not reject farther readings. Deploy firmware and viewer together.

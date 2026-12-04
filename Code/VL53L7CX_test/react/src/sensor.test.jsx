@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, renderHook } from '@testing-library/react';
-import { getZones, normalizeUrl, validateFrame } from './sensor.js';
+import { distanceColor, getZones, normalizeUrl, validateFrame } from './sensor.js';
 import useSensor from './useSensor.js';
 
 function frame(overrides = {}) {
@@ -102,4 +102,74 @@ it('uses native zone IDs without reapplying device orientation', () => {
   expect([zone.row, zone.col, zone.mm]).toEqual([7, 7, 0]);
   data.zone_ids[0][0] = 0;
   expect(() => validateFrame(data)).toThrow('Invalid native zone mapping');
+});
+
+import { l9Frame } from './testFixtures.js';
+
+it('accepts all VL53L9 layouts, rotated shapes, and uncalibrated readings without fabricating status', () => {
+  for (const binning of [2, 4, 6, 8, 12, 24]) {
+    for (const rotated of [false, true]) {
+      const data = validateFrame(l9Frame(binning, rotated));
+      const zones = getZones(data, 0, false, true);
+      expect(zones).toHaveLength(data.rows * data.cols);
+      expect(zones[0].mm).toBe(data.distance_mm[0][0]);
+      expect(zones[0].status).toBeNull();
+      const last = zones.at(-1);
+      expect(last.row * data.native_cols + last.col).toBe(last.id);
+    }
+  }
+});
+
+it('rejects VL53L9 shape, quality metadata, and native mapping mismatches', () => {
+  for (const override of [{ binning: 3 }, { rows: 54 }, { native_cols: 42 }, { calibrated: true },
+      { confidence_available: true }, { target_status: [] }, { ranging_step: [] }, { zone_ids: undefined },
+      { distance_kind: 'calibrated' }, { age_ms: 2001 }]) {
+    expect(() => validateFrame({ ...l9Frame(), ...override })).toThrow();
+  }
+});
+
+it('accepts factory depth and rejects inconsistent validity maps', async () => {
+  const { l9Frame } = await import('./testFixtures.js');
+  const f = l9Frame(6, true);
+  const grid = value => Array.from({length:f.rows}, () => Array(f.cols).fill(value));
+  Object.assign(f, {calibrated:true, confidence_available:true, distance_kind:'perpendicular',
+    confidence:grid(1), filter_status:grid(0), reflectance:grid(80), raw_distance_mm:grid(310)});
+  f.distance_mm[0][0]=null; f.filter_status[0][0]=1;
+  expect(validateFrame(f)).toBe(f);
+  expect(getZones(f)[0].mm).toBeNull();
+  expect(getZones(f)[1].confidence).toBe(1);
+  f.distance_mm[0][0]=300;
+  expect(() => validateFrame(f)).toThrow('Invalid filtered depth');
+});
+
+it.each([2, 6])('preserves factory depths and correction flags at binning %s', binning => {
+  const f = l9Frame(binning, true);
+  const grid = value => Array.from({length:f.rows}, () => Array(f.cols).fill(value));
+  Object.assign(f, {calibrated:true, confidence_available:true, distance_kind:'perpendicular',
+    confidence:grid(1), filter_status:grid(0), reflectance:grid(80), raw_distance_mm:grid(242),
+    distance_mm:grid(225), factory_distance_mm:grid(239), correction_applied:grid(true),
+    temporal_filter_enabled:false, distance_correction:{profile:'test'}});
+  f.distance_mm[0][0]=400; f.factory_distance_mm[0][0]=400; f.correction_applied[0][0]=false;
+  expect(validateFrame(f)).toBe(f);
+  expect(getZones(f)[1]).toMatchObject({mm:225, factoryMm:239, correctionApplied:true});
+  expect(getZones(f)[0]).toMatchObject({mm:400, correctionApplied:false});
+  f.correction_applied[0][1]=false;
+  expect(() => validateFrame(f)).toThrow('Invalid distance correction maps');
+});
+
+
+it('distinguishes range markers from invalid targets and maps the full interest range', () => {
+  const data = frame();
+  data.distance_mm[0] = [-1, 100, 200, 300, -2, null, 100, 200];
+  expect(validateFrame(data)).toBe(data);
+  const zones = getZones(data);
+  expect(zones[0].outsideInterest).toBe(true);
+  expect(zones[4].outsideInterest).toBe(true);
+  expect(zones[5].outsideInterest).toBe(false);
+  expect(zones[0].mm).toBe(null);
+  expect(distanceColor(null, 300, 100, true)).toBe('#d3d3d3');
+  expect(distanceColor(null, 300, 100)).toBe('#303a40');
+  expect(distanceColor(100, 300, 100)).toBe('hsl(0 75% 32%)');
+  expect(distanceColor(200, 300, 100)).toBe('hsl(120 75% 32%)');
+  expect(distanceColor(300, 300, 100)).toBe('hsl(240 75% 32%)');
 });

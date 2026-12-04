@@ -1,0 +1,22 @@
+Version: 34.4.1
+Outer shell - R3 corners
+Interior cavity - 2 mm walls and face
+Camera aperture - diameter 14
+ToF aperture - 12.7 x 5.7
+Core board support shelves
+Core board side retainers
+Core board end stops
+ToF board support shelves
+ToF board side retainers
+ToF board end stops
+Four screw bosses - diameter 8
+Blind screw pilots - diameter 2.1 depth 10
+Skipped PCB envelope
+Clearance cut count: 0
+USB plug access - 12 x 7
+Bounds mm: -21,-33,0,21,33,22
+Volume mm3: 19742.9386558835
+External references: 0
+front original volume mm3: 19742.9386558839
+front difference 0 mm3=0 boolean status=0
+front difference 1 mm3=0 boolean status=0

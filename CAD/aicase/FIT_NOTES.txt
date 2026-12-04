@@ -1,0 +1,47 @@
+CORE-BOARD REFERENCE REVISION — millimetres
+
+Front/back/assembly STEP and STL regenerated using the supplied
+LicheeRV_Nano_W_Step.step. fit_reference_assembly.step additionally includes
+the actual core board, a PROVISIONAL camera proxy and tape proxy.
+
+Envelope: 42 x 66 x 24.5 mm. Exterior front z=0. Core rotated 90 degrees
+about Z, so its 22.86 mm dimension runs across the case. Processor package
+in supplied STEP is approximately 9 x 9 mm, centered at source (0,0),
+front surface z=-0.85. PCB source z=0..1; its center is offset x=3.429
+from the processor. Thus lens center is (0,-12), while board center is
+(0,-8.571). Lens position is tied to processor, NOT to PCB center.
+
+Assumed camera depth from lens face to camera back: 11 mm.
+Assumed double-sided tape thickness: 0.5 mm.
+PCB front = 11 + 0.5 + 0.85 = 12.35 mm behind exterior.
+Camera proxy has 18 x 18 x 1 mm PCB and 13.4 mm diameter barrel.
+These camera dimensions are NOT measured or supplied by the board STEP.
+Change CAMERA_DEPTH/TAPE and proxy geometry once actual camera is measured.
+Lens hole 14 mm. Camera back is taped to the processor surface; no separate
+camera cradle is assumed. Proxy shows intended position, not exact hardware.
+
+Component bounding boxes from all reference solids except PCB are relieved
+by 0.2 mm from enclosure supports. Model interference checks use actual
+reference geometry. PCB edge shelves and removable rear foam retain the
+board; verify electrical insulation at edge pads and component-free foam
+contact points. Four M2.5 rear screws into 2.1 mm blind pilots; tune pilots
+for material. Select screw length for 6–8 mm engagement. No physical fit test.
+
+USB-C is on rotated +Y board edge. A 12 x 7 mm tunnel reaches the upper
+wall from the connector, behind the ToF PCB. Verify actual plug overmold.
+Rear components and internal cable space are included in enclosure depth.
+
+ToF mount remains PROVISIONAL: assumed 25 x 25 mm PCB centered (0,16),
+optics centered on PCB, 4.5 mm optical package height, 12.7 x 5.7 aperture.
+The manufacturer's Gerber was not available. Optical center spacing is
+28 mm. This is not a verified minimum until the ToF and camera dimensions
+are confirmed. Wires route in the shared rear cavity; headers may be removed.
+
+Validation results in validation.json cover valid solids, STEP reimport,
+case-part interference and actual core board vs both enclosure parts.
+No electrical compatibility or optical performance is implied.
+
+Sources: supplied STEP and DXF in this directory; ST BOM/data brief:
+https://www.st.com/resource/en/bill_of_materials/steval-vl53l9-bom.pdf
+https://www.st.com/resource/en/data_brief/steval-vl53l9.pdf
+Regenerate using generate.py with CadQuery 2.8.0.

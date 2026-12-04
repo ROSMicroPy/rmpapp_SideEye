@@ -26,3 +26,14 @@ def enable_sensor():
     enable.value(1)
     time.sleep(0.010)
     return enable
+
+
+def require_sensor_address(bus, address):
+    """Use a safe register probe if the bare-read scan does not find the address."""
+    addresses = bus.scan()
+    print('I2C preflight:', ', '.join('0x%02x' % a for a in addresses) or 'none', flush=True)
+    if address not in addresses:
+        from i2cscan import probe_vl53l9
+        model = probe_vl53l9(config.I2C_ID, address)
+        if model != 0x53334c39:
+            raise OSError('Unexpected VL53L9 model ID: 0x%08x' % model)

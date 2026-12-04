@@ -38,7 +38,8 @@ class HardwareTests(unittest.TestCase):
     def test_enable_a24_is_high_before_settle_delay(self):
         events = []
         self.gpio.GPIO.return_value.value.side_effect = lambda v: events.append(('value', v))
-        with patch.object(hardware.time, 'sleep', side_effect=lambda s: events.append(('sleep', s))):
+        with patch.object(hardware.config, 'SENSOR_ENABLE_PIN', 'A24'), \
+             patch.object(hardware.time, 'sleep', side_effect=lambda s: events.append(('sleep', s))):
             enable = hardware.enable_sensor()
         self.pinmap.set_pin_function.assert_called_once_with('A24', 'GPIOA24')
         self.gpio.GPIO.assert_called_once_with('GPIOA24', self.gpio.Mode.OUT)

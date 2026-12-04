@@ -86,6 +86,7 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
         import config
         import time
         self.state.camera = CameraService(config)
+        self.state.camera.configure({'acquisition_enabled': True})
         jpeg = b'\xff\xd8binary-jpeg\xff\xd9'
         self.state.camera.publish(jpeg, [], 320, 180, int(time.monotonic() * 1000))
         self.assertEqual(await self.request(b"GET /api/image.jpg HTTP/1.1\r\n\r\n"), (200, jpeg))
@@ -116,7 +117,7 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
                    + str(len(body)).encode() + b"\r\n\r\n" + body)
         code, raw = await self.request(request)
         self.assertEqual(code, 200)
-        self.assertEqual(json.loads(raw), json.loads(body))
+        self.assertEqual(json.loads(raw), dict(json.loads(body), minRangeValidDistance=0, maxRangeValidDistance=0))
         self.assertEqual((await self.request(b"GET /api/tof/settings HTTP/1.1\r\n\r\n"))[1], raw)
 
     async def test_errors_and_limits(self):
@@ -133,3 +134,36 @@ class HTTPTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RangeTests(unittest.TestCase):
+    def test_boundaries_disabled_limits_and_cache_preserved(self):
+        s = state(16)
+        s.publish(([99, 100, 200, 300, 301, -1, 0, 400] * 2, [5] * 16, [1] * 16))
+        self.assertEqual(s.route("POST", "/api/tof/settings", {
+            "minRangeValidDistance": 100, "maxRangeValidDistance": 300})[0], 200)
+        frame = s.route("GET", "/api/frame")[1]
+        self.assertEqual(sum(frame['distance_mm'], []), [-1, 100, 200, 300, -2, None, -1, -2] * 2)
+        self.assertEqual(s.frame['distance_mm'][0][0], 99)
+        s.configure_tof({'minRangeValidDistance': 0})
+        self.assertEqual(s.oriented_frame()['distance_mm'][0][0], 99)
+        s.configure_tof({'maxRangeValidDistance': 0})
+        self.assertEqual(s.oriented_frame()['distance_mm'][1][0], 301)
+        for values in ({'minRangeValidDistance': -1}, {'minRangeValidDistance': True},
+                       {'maxRangeValidDistance': 1.5}, {'minRangeValidDistance': 300, 'maxRangeValidDistance': 100},
+                       {'minRangeValidDistance': 100, 'maxRangeValidDistance': 100}):
+            self.assertEqual(s.route('POST', '/api/tof/settings', values)[0], 400)
+
+    def test_reboot_persistence_and_failed_save(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as directory:
+            s = state(16)
+            s.config.TOF_SETTINGS_PATH = directory + '/settings.json'
+            s = State(s.config)
+            s.configure_tof({'minRangeValidDistance': 100, 'maxRangeValidDistance': 300})
+            reboot = State(s.config)
+            self.assertEqual(reboot.range_settings, s.range_settings)
+            with patch('api.os.replace', side_effect=OSError('disk failure')):
+                self.assertEqual(s.route('POST', '/api/tof/settings', {'maxRangeValidDistance': 500})[0], 500)
+            self.assertEqual(s.range_settings['maxRangeValidDistance'], 300)
+            self.assertEqual(State(s.config).range_settings['maxRangeValidDistance'], 300)

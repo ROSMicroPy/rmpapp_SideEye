@@ -113,7 +113,7 @@ it('controls device acquisition and detection and renders raw images', async () 
 });
 
 it('loads device ToF orientation and updates rotation and both flips', async () => {
-  let settings = { rotation: 90, flip_h: true, flip_v: false };
+  let settings = { rotation: 90, flip_h: true, flip_v: false, minRangeValidDistance: 100, maxRangeValidDistance: 300 };
   const fetch = vi.fn(async (url, options) => {
     if (url.endsWith('/api/tof/settings')) {
       if (options.method === 'POST') settings = { ...settings, ...JSON.parse(options.body) };
@@ -131,7 +131,31 @@ it('loads device ToF orientation and updates rotation and both flips', async () 
   await act(async () => { fireEvent.change(screen.getByLabelText('Clockwise rotation'), { target: { value: '270' } }); });
   await act(async () => { fireEvent.click(screen.getByLabelText('Mirror vertically')); });
   await act(async () => { fireEvent.click(screen.getByLabelText('Mirror horizontally')); });
-  expect(settings).toEqual({ rotation: 270, flip_h: false, flip_v: true });
+  expect(screen.getByLabelText('Minimum valid distance (mm)').value).toBe('100');
+  expect(screen.getByLabelText('Maximum valid distance (mm)').value).toBe('300');
+  fireEvent.change(screen.getByLabelText('Minimum valid distance (mm)'), { target: { value: '150' } });
+  fireEvent.change(screen.getByLabelText('Maximum valid distance (mm)'), { target: { value: '400' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save distance range' })); });
+  expect(settings).toEqual({ rotation: 270, flip_h: false, flip_v: true, minRangeValidDistance: 150, maxRangeValidDistance: 400 });
   fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
   expect(screen.getByLabelText('Mirror vertically').disabled).toBe(true);
+});
+
+import { l9Frame } from './testFixtures.js';
+
+it('renders the full VL53L9 grid, inspects raw distances and disables unavailable confidence filtering', async () => {
+  vi.stubGlobal('fetch', vi.fn(async url => ({ ok: true, json: async () =>
+    url.endsWith('/api/tof/settings') ? { rotation: 0, flip_h: false, flip_v: false } : l9Frame() })));
+  render(<App />);
+  fireEvent.change(screen.getByLabelText('Viewing mode'), { target: { value: 'distance' } });
+  fireEvent.change(screen.getByLabelText(/DEVICE ADDRESS/), { target: { value: 'http://device' } });
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Connect sensor/ })); });
+  expect(screen.getByText('42 × 54 zone view')).toBeTruthy();
+  expect(screen.getAllByRole('button', { name: /^Zone / })).toHaveLength(2268);
+  expect(screen.getByLabelText(/Confidence filtering unavailable/).disabled).toBe(true);
+  expect(document.querySelector('.dense-grid')).not.toBeNull();
+  expect(screen.getByText(/Raw radial distances · uncalibrated/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Zone 2267, 2367 millimeters' }));
+  expect(screen.getByText('41 / 53')).toBeTruthy();
+  expect(screen.getByText('Unavailable (raw)')).toBeTruthy();
 });

@@ -6,7 +6,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import config
+import config as device_config
+# Test camera behavior independently of deployment acquisition defaults.
+config = SimpleNamespace(**{k: v for k, v in vars(device_config).items() if k.isupper()})
+config.CAMERA_ENABLED = True
 from api import State
 from marble_detect.detector import bounding_box, detect_marbles
 from marble_detect.service import CameraService
@@ -17,12 +20,6 @@ def circle(x=20, y=20, radius=10, magnitude=100):
 
 
 class DetectionTests(unittest.TestCase):
-    def test_concentric_candidates_keep_strongest_and_separate_marbles(self):
-        strongest, adjacent = circle(magnitude=200), circle(x=60)
-        frame = Mock()
-        frame.find_circles.return_value = [circle(x=21), adjacent, strongest]
-        self.assertEqual(detect_marbles(frame), [strongest, adjacent])
-
     def test_boxes_clip_at_image_edges(self):
         self.assertEqual(bounding_box(circle(x=1, y=2), 320, 180), (0, 0, 15, 16))
         self.assertEqual(bounding_box(circle(x=319, y=179), 320, 180), (306, 166, 14, 14))
@@ -44,7 +41,11 @@ class CameraTests(unittest.TestCase):
         self.assertEqual(snapshot['age_ms'], 100)
         self.assertEqual(base64.b64decode(snapshot['image_base64']), b'jpeg-one')
         self.assertEqual(snapshot['objects'], objects)
-        self.assertEqual(snapshot['geometry']['sensor_offset_x_mm'], -60)
+        self.assertEqual(snapshot['geometry']['sensor_offset_x_mm'], 0)
+        self.assertEqual(snapshot['geometry']['sensor_offset_y_mm'], -35)
+        self.assertAlmostEqual(snapshot['geometry']['overlay_shift_y'], -0.6 / 18)
+        self.assertEqual(snapshot['geometry']['tof_hfov_deg'], config.TOF_VFOV_DEG)
+        self.assertEqual(snapshot['geometry']['tof_vfov_deg'], config.TOF_HFOV_DEG)
         self.assertEqual(self.state.route('GET', '/api/image.jpg'), (200, b'jpeg-one'))
         self.assertNotIn('image_base64', self.state.route('GET', '/api/detections')[1])
         self.assertEqual(self.state.route('GET', '/api/frame')[0], 503)
@@ -75,12 +76,58 @@ class CameraTests(unittest.TestCase):
             original(*args)
             self.camera._stop.set()
         with patch.dict(sys.modules, {'maix': SimpleNamespace(camera=camera_module, image=image_module)}), \
-             patch.object(self.camera, 'publish', side_effect=publish):
+             patch.object(self.camera, 'publish', side_effect=publish), \
+             patch('marble_detect.service.detector.detect_marbles', return_value=[circle()]):
             self.camera._run()
         cam.close.assert_called_once()
         frame.draw_rect.assert_called_once()
         self.assertEqual(self.camera.response('/api/camera')[1]['objects'][0]['bbox'],
                          {'x': 7, 'y': 7, 'width': 27, 'height': 27})
+
+    def test_timings_include_capture_polling_and_only_detector_execution(self):
+        for detection in (True, False):
+            with self.subTest(detection=detection):
+                c = CameraService(config)
+                c.configure({'detection_enabled': detection})
+                clock = [10.0]
+                reads = [0]
+                frame = Mock()
+                frame.width.return_value, frame.height.return_value = 320, 180
+                def read(**kwargs):
+                    reads[0] += 1
+                    clock[0] += 0.003
+                    return None if reads[0] == 21 else frame
+                def detect(frame):
+                    clock[0] += 0.007
+                    return []
+                def encode(**kwargs):
+                    clock[0] += 0.011
+                    return SimpleNamespace(to_bytes=lambda: b'jpeg')
+                frame.to_jpeg.side_effect = encode
+                cam = Mock()
+                cam.read.side_effect = read
+                original = c.publish
+                def publish(*args):
+                    original(*args)
+                    c._stop.set()
+                def wait(seconds):
+                    clock[0] += seconds
+                with patch.dict(sys.modules, {'maix': SimpleNamespace(camera=SimpleNamespace(
+                        Camera=Mock(return_value=cam), AeMode=SimpleNamespace(Auto=0)), image=Mock())}), \
+                     patch('marble_detect.service.time.monotonic', side_effect=lambda: clock[0]), \
+                     patch('marble_detect.service.detector.detect_marbles', side_effect=detect) as detector, \
+                     patch.object(c._stop, 'wait', side_effect=wait), \
+                     patch.object(c, 'publish', side_effect=publish), patch('builtins.print') as log:
+                    c._run()
+                timings = c._snapshot[0]['timings_ms']
+                self.assertEqual(timings['capture'], 11.0)
+                self.assertEqual(timings['detection'], 7.0 if detection else None)
+                self.assertEqual(timings['jpeg'], 11.0)
+                self.assertEqual(detector.call_count, int(detection))
+                message = 'Camera acquisition + ISP: 11.00 ms'
+                if detection:
+                    message += ' | Detection / inference: 7.00 ms'
+                log.assert_called_once_with(message)
 
     def test_worker_failure_closes_and_records_error(self):
         camera_module = Mock()

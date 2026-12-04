@@ -75,10 +75,11 @@ marble classifications. All detections are listed, including outside the display
 comparison crop. No frames are recorded by the viewer.
 
 Both viewports are equal squares, including on narrow screens. The stock camera
-image is projected into the nominal 60° × 60° ToF viewport, cropping its wider
-horizontal coverage and leaving empty vertical bands. Set **Comparison distance**
-to the target's approximate axial depth to correct the nominal 60 mm horizontal
-baseline. Front-view right corresponds to image-left; the second module is absent.
+image is projected into the nominal ToF viewport using API field-of-view values.
+Set **Comparison distance** to the target's approximate axial depth to correct
+parallax. The current VL53L9 sits 35 mm above the lens, horizontally centered,
+with its face flush with the lens front. The viewer uses both API offset axes
+and notes when a device still reports the previous mounting geometry.
 Adjust ToF rotation/mirroring to match physical orientation. Geometry comes from
 the camera API and can be tuned in the MaixPy configuration.
 
@@ -97,7 +98,7 @@ Use **Viewing mode** before connecting or while connected:
 
 Changing mode aborts the hidden stream's request and clears its polling/expiry
 timers. Connection status reflects only selected streams. Selecting a stream again
-starts fresh polling. These are viewer modes: acquisition and circle detection
+starts fresh polling. These are viewer modes: acquisition and contour detection
 continue on the device, and the 10 Hz camera publication limit is unchanged.
 
 **Video acquisition** and **Video object detection** are separate device controls.
@@ -118,3 +119,62 @@ returns already-oriented matrices, so React does not rotate them again. Native
 zone IDs remain available in the inspector. Changes last until device restart;
 edit `TOF_ROTATION`, `TOF_FLIP_H`, and `TOF_FLIP_V` in MaixPy/config.py for startup
 defaults. Camera orientation is unaffected.
+
+
+Detection now uses OpenCV contour candidates and auto exposure by default. Deploy
+`marble_detect/detector.py` and `service.py` together with the updated viewer.
+See the detector README for dependencies and tuning. Camera timing readouts show
+capture-call, detection, JPEG, and browser HTTP+JSON costs; these are not an
+end-to-end latency measurement. The `magnitude` field is a shape score (0–1000)
+when `detector` is `contour-candidates`, not an edge-strength measurement.
+
+
+The current detector is `hsv-color-candidates`: red, yellow and green color
+segmentation with shape filtering. It replaces edge-based contour detection.
+Object labels include color and the viewer displays the detector name. See
+`MaixPy/marble_detect/README.md` for current limits and tuning. Other marble colors
+require additional HSV ranges. Existing timing and acquisition controls remain.
+
+## VL53L7CX and VL53L9CX
+
+The viewer detects the sensor from `/api/frame`; no browser-side hardware switch
+is needed. Select `SENSOR_MODEL` in the MaixPy `config.py` and restart the device.
+VL53L7CX retains its 4×4/8×8 validity filtering. VL53L9CX supports 54×42, 24×20,
+18×14, 12×10, 8×6 and 4×4, including transposed dimensions after device rotation.
+Native zone IDs remain stable across rotations and flips.
+
+VL53L9 factory frames contain calibrated perpendicular depth, ST confidence and
+filter flags; rejected zones remain empty. Explicit raw mode is labeled as
+uncalibrated radial distance. The VL53L7-only confidence filter is disabled for
+either VL53L9 mode. Missing target counts are not inferred. Large grids hide inline numbers;
+select a zone to inspect its distance. Both sensor types retain stale/error
+handling. The device's VL53L9 electrical setup and frame contract are documented
+in [the driver guide](../MaixPy/VL53L9.md).
+
+## Persistent distance interest range
+
+`GET /api/tof/settings` returns `minRangeValidDistance` and
+`maxRangeValidDistance` in integer millimeters alongside orientation controls.
+`POST /api/tof/settings` accepts either or both bounds, for example
+`{"minRangeValidDistance":100,"maxRangeValidDistance":300}`. Zero disables
+that bound. Enabled bounds must satisfy min < max; endpoints are inclusive.
+Negative, fractional, boolean, and reversed/equal enabled bounds return HTTP 400.
+
+Range changes are saved atomically to `/root/sideeye-tof-settings.json` on the
+MaixCAM (configurable with `TOF_SETTINGS_PATH`) and loaded on application startup,
+including after reboot. A failed save returns HTTP 500 without changing active
+settings. Orientation retains its existing in-memory behavior.
+
+`/api/frame` includes both active bounds. In its `distance_mm` grid, `-1` means
+below the minimum and `-2` means above the maximum. `null` still means no valid
+sensor reading. The compact markers preserve grid positions without transmitting
+the excluded distance in that grid. Diagnostic raw/factory distance maps remain
+unchanged. Filtering applies after calibration/correction and orientation; the
+measurement cache is untouched, so disabling a bound restores available readings.
+
+The React viewer reads settings when connecting, saves both bounds with **Save
+distance range**, excludes markers from statistics, and displays them in light
+grey. Valid readings span the full color spectrum between the bounds (200 mm is
+the midpoint for 100–300 mm). A disabled minimum uses 0 for color scaling; a
+disabled maximum uses max(3000, minimum + 3000) mm. This display fallback does
+not reject farther readings. Deploy firmware and viewer together.

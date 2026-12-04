@@ -47,7 +47,9 @@ class SampleTests(unittest.IsolatedAsyncioTestCase):
             if ms == config.SENSOR_RETRY_MS or len(snapshots) >= len(readings):
                 raise asyncio.CancelledError()
 
-        with patch.object(vl53l7cx, 'VL53L7CX', return_value=Sensor()) as factory, \
+        with patch.object(config, 'SENSOR_MODEL', 'VL53L7CX'), \
+             patch.object(config, 'STALE_AFTER_MS', 2000), \
+             patch.object(vl53l7cx, 'VL53L7CX', return_value=Sensor()) as factory, \
              patch.object(app, 'ticks_ms', side_effect=lambda: clock[0]), \
              patch.object(app.asyncio, 'sleep', side_effect=sleep), \
              patch.object(app, 'open_i2c', return_value=object()), \
