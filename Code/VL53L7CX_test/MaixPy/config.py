@@ -62,3 +62,7 @@ minRangeValidDistance = 0
 maxRangeValidDistance = 0
 # Persistent device storage, independent of the uploaded application directory.
 TOF_SETTINGS_PATH = "~/sideeye-tof-settings.json"
+
+# OTLP protobuf over HTTP (standard collector port).
+OTEL_SERVICE_NAME = "sideeye-maixpy"
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT = "http://192.168.8.100:4318/v1/traces"

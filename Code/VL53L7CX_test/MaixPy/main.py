@@ -176,6 +176,11 @@ async def main():
 
 if __name__ == '__main__':
     try:
-        asyncio.run(main())
+        from telemetry import configure
+        telemetry_provider = configure(config)
+        try:
+            asyncio.run(main())
+        finally:
+            telemetry_provider.shutdown()
     except KeyboardInterrupt:
         pass

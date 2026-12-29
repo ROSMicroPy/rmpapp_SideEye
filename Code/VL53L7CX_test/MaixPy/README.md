@@ -262,3 +262,34 @@ grey. Valid readings span the full color spectrum between the bounds (200 mm is
 the midpoint for 100–300 mm). A disabled minimum uses 0 for color scaling; a
 disabled maximum uses max(3000, minimum + 3000) mm. This display fallback does
 not reject farther readings. Deploy firmware and viewer together.
+
+## REST tracing
+
+The application initializes OpenTelemetry on startup and exports every REST request
+using OTLP protobuf over HTTP to `http://192.168.8.100:4318/v1/traces`.
+Change `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` in `config.py` if the collector uses a
+nonstandard port or path. The collector must have its OTLP HTTP receiver enabled.
+The service name is `sideeye-maixpy` (`OTEL_SERVICE_NAME`).
+
+The device needs `opentelemetry-api`, `opentelemetry-sdk`, and
+`opentelemetry-exporter-otlp-proto-http`; the API/SDK alone do not include the HTTP
+exporter. `telemetry.py` is included in the application upload manifest.
+
+SERVER spans cover header receipt through connection closure, continue incoming
+W3C `traceparent`/`tracestate`, and contain request method, known route, response
+status, and response body size. Child spans cover headers, POST body reads/JSON
+decoding, dispatch, camera settings/cache access, ToF settings/validation/frame
+orientation, serialization, response writes/drain, and closure. Malformed requests,
+timeouts, connection-limit rejections, and failures are traced too. Browser CORS
+preflights allow trace context headers. Query strings and request/response bodies
+are not added as span attributes.
+
+Acquisition and inference run independently of REST requests; request spans measure
+access to their cached results, not unrelated background sensor/camera work.
+Export runs on a background worker with a bounded 512-span queue, batches of up to
+64 spans, and a three-second HTTP export timeout. A stalled collector can cause
+spans to be dropped when the queue fills, but does not block request handling.
+Normal application exit shuts down the exporter and drains pending spans.
+
+For host tests, install the same OpenTelemetry packages in a virtual environment,
+then run `python -m unittest discover -s tests` from this directory.

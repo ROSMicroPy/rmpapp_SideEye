@@ -3,6 +3,7 @@ import base64
 import threading
 import time
 from . import detector
+from telemetry import request_operation
 
 
 class CameraService:
@@ -28,11 +29,13 @@ class CameraService:
         if self._thread is not None:
             self._thread.join()  # Camera is closed by its owner before shutdown returns.
 
+    @request_operation("camera.settings")
     def settings(self):
         with self._lock:
             return {"acquisition_enabled": self._acquisition,
                     "detection_enabled": self._detection}
 
+    @request_operation("camera.configure")
     def configure(self, values):
         if not isinstance(values, dict) or not values or any(
             key not in ("acquisition_enabled", "detection_enabled") or type(value) is not bool
@@ -79,6 +82,7 @@ class CameraService:
             self._error = str(error) if self._acquisition else "Video acquisition disabled"
             self._snapshot = None
 
+    @request_operation("camera.response")
     def response(self, path):
         with self._lock:
             snapshot, error = self._snapshot, self._error

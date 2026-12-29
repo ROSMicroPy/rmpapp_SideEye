@@ -7,6 +7,7 @@ desc: VL53L7CX or VL53L9CX depth sensor with a React-compatible REST API
 files:
   - main.py
   - api.py
+  - telemetry.py
   - config.py
   - hardware.py
   - i2cscan.py
