@@ -1,0 +1,11 @@
+{
+  "target": "Original MaixCAM / MaixCAM-Pro, RISC-V C906, musl, lp64d",
+  "toolchain_url": "https://github.com/sipeed/MaixCDK/releases/download/v0.0.0/host-tools-2025.7.28.tar.xz",
+  "toolchain_archive_sha256": "968b179a7faebfe8914e5163b2d85038b71824780fccde0b4b3ee9f67472d007",
+  "compiler": "riscv64-unknown-linux-musl-gcc",
+  "target_flags": "-mcpu=c906fdv -march=rv64imafdcv0p7xthead -mcmodel=medany -mabi=lp64d",
+  "build_script": "build.py",
+  "vendor_commit": "39a2dd4e7c7c7ae66775648af1e4133274bc5a8b",
+  "library_sha256": "253d97b43a901a3566e50b27c2eec70cb55d0de82927de91533023ec505b0f89",
+  "hardware_validation": "54x42 and 18x14 host processing tests passed; updated 54x42 MaixCAM build awaits upload and hardware validation"
+}

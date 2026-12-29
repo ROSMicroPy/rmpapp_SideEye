@@ -1,0 +1,27 @@
+{
+  "envelope_mm": [
+    42.0,
+    66.0,
+    24.5
+  ],
+  "lens_center_mm": [
+    0,
+    -12.0
+  ],
+  "pcb_front_z_mm": 12.35,
+  "camera_depth_assumed_mm": 11.0,
+  "tape_assumed_mm": 0.5,
+  "core_source": "LicheeRV_Nano_W_Step.step",
+  "front": {
+    "valid": true,
+    "solid_count": 1
+  },
+  "back": {
+    "valid": true,
+    "solid_count": 1
+  },
+  "case_interference_mm3": 0.0,
+  "camera_front_interference_mm3": 0.0,
+  "core_front_interference_mm3": 0.0,
+  "core_back_interference_mm3": 0.0
+}
